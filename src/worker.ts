@@ -710,6 +710,23 @@ async function writeRoundComment(
   await ctx.issues.createComment(experiment.issueId, body, experiment.companyId);
 }
 
+async function writeRecoveryComment(
+  ctx: PluginContext,
+  experiment: ExperimentRecord,
+  message: string,
+): Promise<void> {
+  if (!experiment.issueId) return;
+  const body = [
+    `## Autoresearch recovery update`,
+    ``,
+    `- Status: \`${experiment.status}\``,
+    `- Target: \`${experiment.targetRef || "[unset]"}\``,
+    `- Recovery count: \`${experiment.recoveryCount}\``,
+    `- What happened: ${message}`,
+  ].join("\n");
+  await ctx.issues.createComment(experiment.issueId, body, experiment.companyId);
+}
+
 async function updateExperimentAfterDecision(
   ctx: PluginContext,
   experiment: ExperimentRecord,
@@ -943,6 +960,11 @@ async function recoverQueuedOrStaleExperiments(ctx: PluginContext, companyId: st
         };
         await releaseWorkspaceLease(ctx, repairedExperiment);
         await setExperiment(ctx, repairedExperiment);
+        await writeRecoveryComment(
+          ctx,
+          repairedExperiment,
+          "Running round state was incomplete after restart, so the experiment was blocked for manual review.",
+        );
         continue;
       }
       const startedAtMs = new Date(round.startedAt).getTime();
@@ -977,6 +999,11 @@ async function recoverQueuedOrStaleExperiments(ctx: PluginContext, companyId: st
         };
         await releaseWorkspaceLease(ctx, blockedExperiment);
         await setExperiment(ctx, blockedExperiment);
+        await writeRecoveryComment(
+          ctx,
+          blockedExperiment,
+          `A running round was marked stale after ${settings.staleRunMinutes} minute(s) without completion.`,
+        );
       }
     }
   }
