@@ -629,7 +629,7 @@ async function createExperimentRecord(ctx: PluginContext, input: CreateExperimen
 
 async function collectAgentSummary(ctx: PluginContext, experiment: ExperimentRecord, roundKind: RoundKind): Promise<{ runId: string | null; summary: string | null }> {
   if (roundKind !== "candidate") return { runId: null, summary: null };
-  if (!experiment.agentId) throw new Error("Candidate rounds require an agentId.");
+  if (!experiment.agentId) return { runId: null, summary: null };
   const settings = await getSettings(ctx);
   if (settings.allowedAgentIds.length > 0 && !settings.allowedAgentIds.includes(experiment.agentId)) {
     throw new Error(`Agent ${experiment.agentId} is not allowed by plugin settings.`);

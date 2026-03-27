@@ -92,6 +92,10 @@ function formatScore(round: RoundRecord): string {
   return `${round.scoreResult.totalPassed}/${round.scoreResult.totalApplicable}`;
 }
 
+function preferredDemoAgent(agents: AgentRecord[]): AgentRecord | null {
+  return agents.find((agent) => /quinn/i.test(agent.title || agent.name || "")) ?? agents[0] ?? null;
+}
+
 function decisionLabel(round: RoundRecord): string {
   if (round.status === "kept") return "kept";
   if (round.status === "discarded") return "discarded";
@@ -363,9 +367,110 @@ function RoundList({
   );
 }
 
+function QuickDemoPanel({
+  companyId,
+  project,
+  workspaces,
+  agents,
+  onCreated,
+  refresh,
+}: {
+  companyId: string;
+  project: ProjectRecord | null;
+  workspaces: ProjectWorkspaceOption[];
+  agents: AgentRecord[];
+  onCreated: (experimentId: string) => void;
+  refresh: () => void;
+}) {
+  const createExperiment = usePluginAction("experiments.create");
+  const startBaseline = usePluginAction("experiments.startBaseline");
+  const [runningKind, setRunningKind] = useState<"acceptance" | "recovery" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const workspace = workspaces[0] ?? null;
+
+  async function launch(kind: "acceptance" | "recovery") {
+    if (!project || !workspace) return;
+    setRunningKind(kind);
+    setError(null);
+    try {
+      const benchmarkCommand =
+        kind === "acceptance"
+          ? `node -e "console.log('score: 10')"`
+          : `node -e "setTimeout(() => console.log('score: 20'), 30000)"`;
+      const experiment = await createExperiment({
+        companyId,
+        projectId: project.id,
+        workspaceId: workspace.id,
+        workspacePath: workspace.path ?? "",
+        createIssue: true,
+        agentId: null,
+        title: kind === "acceptance" ? "Local demo: Acceptance lifecycle" : "Local demo: Recovery behavior",
+        targetKind: "skill",
+        targetRef: kind === "acceptance" ? "skills/local-demo" : "skills/local-demo-recovery",
+        instructions:
+          kind === "acceptance"
+            ? "Local acceptance demo for Paperclip Autoresearch. No code changes are required. Produce a short candidate summary so the operator can see the round history and issue comments clearly."
+            : "Local recovery demo for Paperclip Autoresearch. Do not change code. This run is intentionally slow so the operator can restart Paperclip mid-flight and watch the experiment recover into a visible blocked state.",
+        benchmarkCommand,
+        metricName: "points",
+        metricUnit: "pts",
+        metricDirection: "higher",
+        metricRegex: "(-?\\\\d+(?:\\\\.\\\\d+)?)",
+        evalPlanText: EXPERIMENT_TEMPLATES.skill.evalPlanText,
+        scorecardText: EXPERIMENT_TEMPLATES.skill.scorecardText,
+      }) as ExperimentRecord;
+      onCreated(experiment.id);
+      await startBaseline({ companyId, experimentId: experiment.id });
+      refresh();
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : String(nextError));
+    } finally {
+      setRunningKind(null);
+    }
+  }
+
+  return (
+    <div style={{ ...subtleCardStyle, display: "grid", gap: 10 }}>
+      <div>
+        <strong style={{ display: "block", marginBottom: 4 }}>Try the local demo</strong>
+        <div style={mutedTextStyle}>
+          {project && workspace
+            ? `Use ${project.title || project.name || project.id} and ${workspace.path || workspace.label} to launch a known-good demo run.`
+            : "Choose a project with a workspace to unlock the one-click demo buttons."}
+        </div>
+      </div>
+      <div style={{ display: "grid", gap: 6, ...mutedTextStyle }}>
+        <div>1. Create a demo experiment linked to a Paperclip issue.</div>
+        <div>2. Start the baseline automatically so the round history populates immediately.</div>
+        <div>3. Open the experiment detail and run a candidate, or use the recovery demo to test restart handling.</div>
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button
+          type="button"
+          style={buttonStyle}
+          disabled={!project || !workspace || runningKind !== null}
+          onClick={() => void launch("acceptance")}
+        >
+          {runningKind === "acceptance" ? "Launching demo…" : "Start acceptance demo"}
+        </button>
+        <button
+          type="button"
+          style={buttonStyle}
+          disabled={!project || !workspace || runningKind !== null}
+          onClick={() => void launch("recovery")}
+        >
+          {runningKind === "recovery" ? "Launching recovery…" : "Start recovery demo"}
+        </button>
+      </div>
+      <div style={mutedTextStyle}>Quick demo runs without an agent so the first baseline/candidate loop finishes fast on a fresh local install.</div>
+      {error ? <div style={{ color: "#f97316", fontSize: 12 }}>{error}</div> : null}
+    </div>
+  );
+}
+
 function CreateExperimentForm({
   companyId,
-  projects,
+  projectId,
   agents,
   workspaces,
   settings,
@@ -373,7 +478,7 @@ function CreateExperimentForm({
   refresh,
 }: {
   companyId: string;
-  projects: ProjectRecord[];
+  projectId: string;
   agents: AgentRecord[];
   workspaces: ProjectWorkspaceOption[];
   settings: AutoresearchSettings | undefined;
@@ -381,7 +486,6 @@ function CreateExperimentForm({
   refresh: () => void;
 }) {
   const createExperiment = usePluginAction("experiments.create");
-  const [projectId, setProjectId] = useState("");
   const [workspaceId, setWorkspaceId] = useState("");
   const [workspacePath, setWorkspacePath] = useState("");
   const [agentId, setAgentId] = useState("");
@@ -461,14 +565,6 @@ function CreateExperimentForm({
         <option value="skill">{EXPERIMENT_TEMPLATES.skill.label}</option>
         <option value="product_skill">{EXPERIMENT_TEMPLATES.product_skill.label}</option>
         <option value="repo_workflow">{EXPERIMENT_TEMPLATES.repo_workflow.label}</option>
-      </select>
-      <select value={projectId} onChange={(event) => setProjectId(event.target.value)} style={inputStyle}>
-        <option value="">Choose a project</option>
-        {projects.map((project) => (
-          <option key={project.id} value={project.id}>
-            {project.title || project.name || project.id}
-          </option>
-        ))}
       </select>
       <select
         value={workspaceId}
@@ -712,6 +808,15 @@ function AutoresearchConsole({ context }: { context: PluginPageProps["context"] 
   );
 
   useEffect(() => {
+    if (!projectIdForCreate && projects.data && projects.data.length > 0) {
+      const preferredProject =
+        projects.data.find((project) => /local demo/i.test(project.title || project.name || "")) ??
+        projects.data[0];
+      setProjectIdForCreate(preferredProject.id);
+    }
+  }, [projectIdForCreate, projects.data]);
+
+  useEffect(() => {
     if (!selectedExperimentId && experiments.data && experiments.data.length > 0) {
       setSelectedExperimentId(experiments.data[0].id);
     }
@@ -759,9 +864,17 @@ function AutoresearchConsole({ context }: { context: PluginPageProps["context"] 
                 </option>
               ))}
             </select>
+            <QuickDemoPanel
+              companyId={companyId}
+              project={projectList.find((project) => project.id === projectIdForCreate) ?? null}
+              workspaces={workspaces.data ?? []}
+              agents={agentList}
+              onCreated={(experimentId) => setSelectedExperimentId(experimentId)}
+              refresh={refresh}
+            />
             <CreateExperimentForm
               companyId={companyId}
-              projects={projectList}
+              projectId={projectIdForCreate}
               agents={agentList}
               workspaces={workspaces.data ?? []}
               settings={settings.data ?? undefined}

@@ -70,12 +70,38 @@ pnpm build
 ```bash
 pnpm install
 pnpm dev
+pnpm demo:bootstrap
 pnpm test
 pnpm typecheck
 pnpm smoke:package
 ```
 
 The UI bundle is built from `src/ui/index.tsx` and the worker/manifest are bundled via the Paperclip SDK bundler presets.
+
+## Try the local demo
+
+With a local Paperclip instance running, you can seed a usable demo project/workspace directly from this repo:
+
+```bash
+pnpm demo:bootstrap
+```
+
+That command will:
+
+- confirm Paperclip is healthy at `http://127.0.0.1:3100`
+- ensure a local company exists
+- ensure a `paperclip-autoresearch local demo` project exists
+- attach this repo as the project's primary workspace
+- print the dashboard and plugin console URLs
+
+Then open the plugin console and use the built-in **Try the local demo** card:
+
+1. Click `Start acceptance demo`
+2. Wait for the baseline round to finish
+3. Click `Run candidate` in the experiment detail
+4. Review the linked issue comments and the `Autoresearch` issue tab
+
+If you want to test recovery behavior instead, click `Start recovery demo`, then restart Paperclip while the baseline is still running.
 
 ## Important design choices
 

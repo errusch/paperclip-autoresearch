@@ -7,6 +7,7 @@
     "build": "node ./esbuild.config.mjs",
     "dev": "node ./esbuild.config.mjs --watch",
     "dev:ui": "paperclip-plugin-dev-server --root . --ui-dir dist/ui --port 4177",
+    "demo:bootstrap": "node ./scripts/bootstrap-local-demo.mjs",
     "smoke:package": "node ./scripts/smoke-package.mjs",
     "test": "vitest run --config ./vitest.config.ts",
     "typecheck": "tsc --noEmit"
